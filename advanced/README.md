@@ -5,8 +5,8 @@
 | `case_review/` | MCP Apps: màn hình duyệt case | +5 | `python -m pytest advanced/case_review/tests -q` |
 | `ag_ui_timeline/` | AG-UI: timeline điều tra + chat | +5 | `python -m pytest advanced/ag_ui_timeline/tests -q` |
 
-Cài phụ thuộc: `python -m pip install -e ".[dev,advanced]"`. Chi tiết cách chạy và demo: README
-trong từng thư mục. Cả hai đều chỉ đọc `outputs/`/`traces/` của lần `day24 run` gần nhất.
+Cài phụ thuộc: `python -m pip install -e ".[dev,advanced]"`. Cách chạy demo từng phần xem
+phần dưới; cả hai đều chỉ đọc `outputs/`/`traces/` của lần `day24 run` gần nhất.
 
 ## Bonus 1 · case-review (MCP Apps)
 
