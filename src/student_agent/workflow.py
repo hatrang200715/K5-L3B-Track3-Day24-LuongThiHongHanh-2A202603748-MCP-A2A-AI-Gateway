@@ -235,6 +235,7 @@ async def solve_case(
     # --- payment agent -------------------------------------------------------
     pay_out = await ctx.fetch("payment-agent", "get_payments", "CHECK_PAYMENTS",
                               order_id=order["order_id"])
+    ctx.handoff("payment-agent", "PAYMENTS_OK" if pay_out.ok else "GATEWAY_UNAVAILABLE")
     payments = pay_out.evidence["data"].get("payments") if (pay_out.ok and pay_out.evidence) else None
     if payments:
         draft.entities["payment_references"] = [p["payment_reference"] for p in payments]
@@ -243,6 +244,7 @@ async def solve_case(
     # --- shipment agent ------------------------------------------------------
     ship_out = await ctx.fetch("shipment-agent", "get_shipment", "CHECK_SHIPMENT",
                                order_id=order["order_id"])
+    ctx.handoff("shipment-agent", "SHIPMENT_OK" if ship_out.ok else "GATEWAY_UNAVAILABLE")
     shipment = (ship_out.evidence["data"]
                 if (ship_out.ok and ship_out.evidence and ship_out.evidence["data"].get("found", True))
                 else None)
@@ -252,6 +254,7 @@ async def solve_case(
     # --- refund agent --------------------------------------------------------
     refund_out = await ctx.fetch("refund-agent", "get_refunds", "CHECK_REFUNDS",
                                  order_id=order["order_id"])
+    ctx.handoff("refund-agent", "REFUNDS_OK" if refund_out.ok else "GATEWAY_UNAVAILABLE")
     refunds = refund_out.evidence["data"].get("refunds") if (refund_out.ok and refund_out.evidence) else None
     if refunds is not None:
         refunds = sorted(refunds, key=lambda r: r.get("requested_at") or "")
@@ -298,7 +301,9 @@ async def solve_case(
             evidence_refs=[pol.evidence["evidence_ref"]] if pol.evidence else None,
         )
     if not policy_ok:
+        ctx.handoff("policy-agent", "GATEWAY_UNAVAILABLE")
         return _insufficient(ctx, draft, "POLICY_EVIDENCE_UNAVAILABLE")
+    ctx.handoff("policy-agent", "POLICY_APPLIED")
 
     # --- coordinator: business rules on top of the evidence ------------------
     latest_refund = refunds[-1] if refunds else None
