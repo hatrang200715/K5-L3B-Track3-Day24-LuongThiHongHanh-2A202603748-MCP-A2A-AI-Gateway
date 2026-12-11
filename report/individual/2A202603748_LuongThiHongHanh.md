@@ -172,3 +172,65 @@ Bài là **mô phỏng**. Với mỗi phần, một hệ quả cụ thể cho k�
 - **Tài liệu:** README.md, docs/GUIDE.md, docs/mock-server.md, docs/resilience.md,
   contracts/schemas/ của bài lab; dữ liệu Olist từ Kaggle theo NOTICE.md.
 - **Người:** chưa trao đổi với ai khác về lời giải; code, số đo và báo cáo là của riêng tôi.
+
+## 6. Bonus
+
+Tôi làm cả hai phần bonus trong `advanced/` (chi tiết chạy lặp lại trong `advanced/README.md`).
+
+### 6.1 Bonus 1 — `advanced/case_review/` — MCP Apps: màn hình duyệt case
+
+Server MCP có extension Apps: tool `review_case` gắn UI resource `ui://case-review/review.html`,
+cùng `flag_case` (chỉ UI gọi được qua `_meta.ui.visibility=["app"]`), `list_cases`, `list_flagged`.
+Server chỉ đọc `outputs/` và `traces/`; duy nhất flag ghi `review/flags.jsonl` (idempotent theo cặp
+`case_id, reason_code`, ngoài vùng outputs/traces nên không đụng evidence).
+
+Trang host demo (`/host`, mô phỏng chat/IDE hỗ trợ MCP Apps) bắt tay
+`ui/initialize → initialized` với iframe, đẩy `tool-input` / `tool-result` vào view, và ủy quyền
+mọi `tools/call` của view sang MCP server qua HTTP. View tự phát hiện evidence ref không được
+consumer nào nhận (nhãn **UNLINKED**).
+
+![Case review L3A_MOCK_001](assets/case_review_L3A_MOCK_001.png)
+
+Case L3A_MOCK_021 — thấy xung đột nguồn `delivered_at` và bên chịu trách nhiệm logistics_provider:
+
+![Case review L3A_MOCK_021](assets/case_review_L3A_MOCK_021.png)
+
+Case L3A_MOCK_004 (refund_pending, đề xuất hoàn 0 BRL):
+
+![Case review L3A_MOCK_004](assets/case_review_L3A_MOCK_004.png)
+
+Chạy demo và test:
+
+```bash
+./.venv/bin/python -m advanced.case_review.server --port 8012
+# mở http://127.0.0.1:8012/host?case=L3A_MOCK_001
+./.venv/bin/python -m pytest advanced/case_review -q   # 7 passed
+```
+
+7 test in-process kiểm tra: meta/visibility của `flag_case`, MIME resource UI, phát hiện ref
+UNLINKED, chặn path traversal (`../secrets`), flag idempotent, từ chối `reason_code` sai,
+`list_cases` đủ 100 case.
+
+### 6.2 Bonus 2 — `advanced/ag_ui_timeline/` — AG-UI: timeline điều tra trực tiếp
+
+Gateway quan sát (`ObservingGateway` bọc `ResilientGateway`, không sửa `solve_case`) phát sự kiện
+AG-UI theo chuẩn: `RUN_STARTED` → `STATE_SNAPSHOT` → cặp `TOOL_CALL_START/ARGS/END/RESULT` cho từng
+lần gọi Evidence Gateway → `STEP_STARTED/FINISHED` theo agent (target của `task_assigned`, actor
+của `handoff`) → `STATE_DELTA` (JSON Patch thêm vào `/timeline/-`) → `case_finalized` → `RUN_FINISHED`.
+Solver lỗi thì `RUN_ERROR` và không gửi gì sau đó. Trang `index.html` parse SSE và áp JSON Patch;
+chat hỏi–đáp theo `output` của case (cùng `threadId`).
+
+![AG-UI timeline L3A_MOCK_004](assets/ag_ui_L3A_MOCK_004.png)
+
+Chạy demo và test:
+
+```bash
+./.venv/bin/day24 mock-server            # terminal 1 (Evidence Gateway)
+./.venv/bin/python -m advanced.ag_ui_timeline.server --port 8013   # terminal 2
+# mở http://127.0.0.1:8013/?case=L3A_MOCK_004 (tham số ?case= tự chạy)
+./.venv/bin/python -m pytest advanced/ag_ui_timeline -q  # 4 passed
+```
+
+4 test kiểm tra: thứ tự event (START→ARGS→END→RESULT đúng từng `toolCallId`, cặp STEP, đúng 1
+message text), replay `STATE_SNAPSHOT`+`STATE_DELTA` ra `status=done` kèm `output.case_id`, chat
+trả lời được từ `output`, và solver lỗi → `RUN_ERROR`.

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Host demo · Case Review MCP App</title>
+<style>
+  body { font: 13px/1.45 system-ui, sans-serif; margin: 0; background: #eef1f7; color: #1a2233; }
+  header { padding: 8px 14px; background: #2e548a; color: #fff; font-weight: 600; }
+  header span { font-weight: 400; opacity: .8; }
+  #frame-wrap { margin: 14px auto; max-width: 860px; background: #fff; border-radius: 10px;
+                box-shadow: 0 2px 10px rgba(20,30,60,.12); overflow: hidden; }
+  iframe { border: 0; width: 100%; height: 900px; }
+</style>
+</head>
+<body>
+<header>Host demo (mô phỏng ứng dụng chat/IDE hỗ trợ MCP Apps) · <span id="info">đang kết nối…</span></header>
+<div id="frame-wrap"><iframe id="app" src="/app.html"></iframe></div>
+<script>
+"use strict";
+// Host tối thiểu cho MCP Apps: cầu nối JSON-RPC giữa iframe (view) và MCP server (HTTP).
+var MCP_URL = "/mcp";
+var sessionId = null;
+var rpcId = 0;
+
+async function rpc(method, params, isNotification) {
+  const headers = { "Content-Type": "application/json", "Accept": "application/json, text/event-stream" };
+  if (sessionId) headers["Mcp-Session-Id"] = sessionId;
+  const res = await fetch(MCP_URL, {
+    method: "POST", headers,
+    body: JSON.stringify(isNotification
+      ? { jsonrpc: "2.0", method, params: params || {} }
+      : { jsonrpc: "2.0", id: ++rpcId, method, params: params || {} }),
+  });
+  const sid = res.headers.get("Mcp-Session-Id");
+  if (sid) sessionId = sid;
+  if (isNotification) return null;
+  const text = await res.text();
+  let payload = null;
+  try { payload = JSON.parse(text); } catch (e) {
+    // server có thể trả SSE: lấy message trong dòng "data: " cuối cùng
+    for (const line of text.split("\n")) {
+      if (line.startsWith("data: ")) {
+        try { payload = JSON.parse(line.slice(6)); } catch (_) { /* bỏ qua */ }
+      }
+    }
+  }
+  if (payload && payload.result !== undefined) return payload;
+  if (payload && payload.error) return { error: payload.error };
+  return { error: { message: "unexpected response: " + text.slice(0, 200) } };
+}
+
+async function callTool(name, args) {
+  return rpc("tools/call", { name, arguments: args || {} });
+}
+
+const pendingFromView = {};  // id → resolve
+// view không được gọi tool trước khi initialize trả về Mcp-Session-Id
+var readyResolve;
+var ready = new Promise(function (r) { readyResolve = r; });
+
+window.addEventListener("message", async (event) => {
+  const data = event.data || {};
+  if (data.method === "ui/initialize") {
+    const res = await rpc("initialize", {
+      protocolVersion: data.params.protocolVersion || "2026-01-26",
+      capabilities: {},
+      clientInfo: { name: "day24-host-demo", version: "0.1" },
+    });
+    const serverInfo = res.result ? res.result.serverInfo : null;
+    document.getElementById("info").textContent =
+      "đã kết nối: " + (serverInfo ? serverInfo.name : "?");
+    await rpc("ui/notifications/initialized", {}, true);
+    readyResolve();
+    // trả lời view bằng kết quả initialize (rút gọn) rồi gửi initialized
+    event.source.postMessage({ jsonrpc: "2.0", id: data.id, result: res.result || {} }, "*");
+    event.source.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+    return;
+  }
+  if (data.method && data.id && pendingFromView[data.id] === undefined) {
+    // view gọi tools/call (vd review_case, flag_case): host ủy quyền sang MCP server
+    await ready;
+    const res = await callTool(data.method === "tools/call" ? data.params.name : data.method,
+                               data.params && data.params.arguments);
+    event.source.postMessage({ jsonrpc: "2.0", id: data.id, result: res.result, error: res.error }, "*");
+  }
+});
+
+async function start() {
+  const params = new URLSearchParams(location.search);
+  const caseId = params.get("case") || "L3A_MOCK_001";
+  // đẩy input + result của review_case vào view đúng giao thức MCP Apps
+  const input = { case_id: caseId };
+  const frame = document.getElementById("app");
+  frame.addEventListener("load", async () => {
+    await ready;
+    frame.contentWindow.postMessage(
+      { jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: input } }, "*");
+    const res = await callTool("review_case", input);
+    let sc = res.result && res.result.structuredContent;
+    if (!sc && res.result && res.result.content && res.result.content[0]) {
+      try { sc = JSON.parse(res.result.content[0].text); } catch (_) { /* bỏ qua */ }
+    }
+    frame.contentWindow.postMessage(
+      { jsonrpc: "2.0", method: "ui/notifications/tool-result",
+        params: { result: res.result, structuredContent: sc } }, "*");
+  });
+}
+start();
+</script>
+</body>
+</html>

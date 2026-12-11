@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Day24 · AG-UI timeline + chat</title>
+<style>
+  body { font: 13px/1.45 system-ui, sans-serif; margin: 0; color: #1a2233; }
+  header { padding: 10px 16px; border-bottom: 1px solid #dfe4ee; display: flex; gap: 10px; align-items: center; }
+  header input { font: inherit; padding: 5px 8px; border: 1px solid #c6cedd; border-radius: 6px; width: 220px; }
+  header button { font: inherit; padding: 5px 14px; border: 1px solid #2e548a; background: #2e548a; color: #fff; border-radius: 6px; cursor: pointer; }
+  header button:disabled { opacity: .5; }
+  #status { margin-left: auto; font-weight: 600; }
+  main { display: grid; grid-template-columns: 1fr 360px; gap: 0; height: calc(100vh - 49px); }
+  #left { overflow-y: auto; padding: 12px 16px; border-right: 1px solid #dfe4ee; }
+  #right { display: flex; flex-direction: column; }
+  .event { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dotted #eef1f7; font-family: ui-monospace, monospace; font-size: 12px; }
+  .event .t { color: #667085; min-width: 150px; }
+  .event .who { color: #2e548a; min-width: 130px; }
+  .step { background: #f4f6fb; padding: 3px 8px; margin: 4px 0; border-radius: 6px; font-weight: 600; }
+  #output { background: #fffbeb; border: 1px solid #f2e3ac; border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; white-space: pre-wrap; }
+  #chatlog { flex: 1; overflow-y: auto; padding: 12px; }
+  .bubble { max-width: 92%; margin: 6px 0; padding: 7px 11px; border-radius: 10px; }
+  .user { background: #2e548a; color: #fff; margin-left: auto; }
+  .bot { background: #f0f3f9; }
+  #chatbar { display: flex; gap: 6px; padding: 10px; border-top: 1px solid #dfe4ee; }
+  #chatbar input { flex: 1; font: inherit; padding: 6px 10px; border: 1px solid #c6cedd; border-radius: 6px; }
+  #chatbar button { font: inherit; padding: 6px 14px; border: 1px solid #2e548a; background: #2e548a; color: #fff; border-radius: 6px; cursor: pointer; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #667085; margin: 8px 0 6px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Day24 · AG-UI</strong>
+  <input id="caseId" placeholder="L3A_MOCK_001" spellcheck="false">
+  <button id="runBtn">Điều tra</button>
+  <span id="status">idle</span>
+</header>
+<main>
+  <div id="left">
+    <div id="output" class="hidden"></div>
+    <h2>Timeline</h2>
+    <div id="timeline"></div>
+  </div>
+  <div id="right">
+    <div id="chatlog"></div>
+    <div id="chatbar">
+      <input id="chatInput" placeholder="hoàn bao nhiêu? ai chịu trách nhiệm? bằng chứng nào?" spellcheck="false">
+      <button id="sendBtn">Gửi</button>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+var state = { status: "idle", timeline: [], output: null };
+var threadId = null;
+
+function el(id) { return document.getElementById(id); }
+function addBubble(cls, text) {
+  var d = document.createElement("div");
+  d.className = "bubble " + cls;
+  d.textContent = text;
+  el("chatlog").appendChild(d);
+  el("chatlog").scrollTop = el("chatlog").scrollHeight;
+}
+
+function applyPatch(patch) {  // JSON Patch tối thiểu: add /timeline/-, replace /x
+  patch.forEach(function (op) {
+    if (op.op === "add" && op.path === "/timeline/-") state.timeline.push(op.value);
+    else if (op.op === "replace" && op.path.startsWith("/")) {
+      var key = op.path.slice(1);
+      state[key] = op.value;
+    }
+  });
+}
+
+function renderState() {
+  el("status").textContent = state.status;
+  var out = el("output");
+  if (state.output) {
+    out.classList.remove("hidden");
+    var o = state.output, a = o.assessment || {}, fr = o.financial_resolution || {};
+    out.textContent =
+      o.case_id + " · " + a.primary_issue + " · " + a.case_status +
+      " · confidence " + a.confidence + "\n" +
+      "Hoàn đề xuất: " + fr.recommended_refund_brl + " " + fr.currency +
+      " (" + (fr.refund_lines || []).map(function (l) { return l.reason_code; }).join(", ") + ")";
+  }
+  var tl = el("timeline");
+  tl.textContent = "";
+  state.timeline.forEach(function (e) {
+    if (!e) return;
+    if (e.event_type === "task_assigned") {
+      var s = document.createElement("div"); s.className = "step";
+      s.textContent = "▶ " + (e.decision_code || "") + " → " + (e.target || "");
+      tl.appendChild(s);
+    } else if (e.event_type === "handoff") {
+      var s2 = document.createElement("div"); s2.className = "step";
+      s2.textContent = "✔ " + (e.decision_code || "") + " ← " + (e.actor || "");
+      tl.appendChild(s2);
+    } else {
+      var row = document.createElement("div"); row.className = "event";
+      var t = document.createElement("span"); t.className = "t"; t.textContent = e.occurred_at || "";
+      var w = document.createElement("span"); w.className = "who"; w.textContent = e.actor || "";
+      var d = document.createElement("span");
+      d.textContent = e.event_type + (e.tool_name ? " · " + e.tool_name : "") +
+        (e.decision_code ? " · " + e.decision_code : "");
+      row.appendChild(t); row.appendChild(w); row.appendChild(d);
+      tl.appendChild(row);
+    }
+  });
+  tl.scrollTop = tl.scrollHeight;
+}
+
+async function consumeSSE(response, onEvent) {
+  var reader = response.body.getReader();
+  var decoder = new TextDecoder();
+  var buffer = "";
+  for (;;) {
+    var chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    var parts = buffer.split("\n\n");
+    buffer = parts.pop();
+    parts.forEach(function (part) {
+      part.split("\n").forEach(function (line) {
+        if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)));
+      });
+    });
+  }
+}
+
+function typeOf(e) { return e.type; }
+
+async function run() {
+  var cid = el("caseId").value.trim();
+  if (!cid) { addBubble("bot", "Nhập case_id trước."); return; }
+  el("runBtn").disabled = true;
+  state = { status: "running", timeline: [], output: null };
+  renderState();
+  threadId = "day24-" + cid;
+  try {
+    var res = await fetch("/investigate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ threadId: threadId, runId: "r-" + Date.now(), messages: [],
+                             state: { case_id: cid }, tools: [], context: [], forwardedProps: {} }),
+    });
+    var toolCalls = {};  // toolCallId → {started, args, ended, result}
+    var textBuf = { id: null, text: "" };
+    await consumeSSE(res, function (e) {
+      var t = typeOf(e);
+      if (t === "TOOL_CALL_START") toolCalls[e.toolCallId] = { name: e.toolCallName, started: true };
+      else if (t === "TOOL_CALL_ARGS") toolCalls[e.toolCallId].args = e.delta;
+      else if (t === "TOOL_CALL_END") toolCalls[e.toolCallId].ended = true;
+      else if (t === "TOOL_CALL_RESULT") {
+        toolCalls[e.toolCallId].result = e.content;
+        var info = JSON.parse(e.content);
+        var row = document.createElement("div"); row.className = "event";
+        row.innerHTML = "";  // textContent only below
+        var lab = document.createElement("span");
+        lab.textContent = "🔧 " + toolCalls[e.toolCallId].name + " → ref " + info.evidence_ref;
+        row.appendChild(lab);
+        el("timeline").appendChild(row);
+      }
+      else if (t === "STATE_SNAPSHOT") { state = e.snapshot; renderState(); }
+      else if (t === "STATE_DELTA") { applyPatch(e.delta); renderState(); }
+      else if (t === "TEXT_MESSAGE_START") { textBuf.id = e.messageId; textBuf.text = ""; }
+      else if (t === "TEXT_MESSAGE_CONTENT") {
+        if (e.messageId === textBuf.id) { textBuf.text += e.delta; }
+      }
+      else if (t === "TEXT_MESSAGE_END") {
+        if (e.messageId === textBuf.id) addBubble("bot", textBuf.text);
+        textBuf.id = null;
+      }
+      else if (t === "RUN_FINISHED") { el("status").textContent = "done"; }
+      else if (t === "RUN_ERROR") { el("status").textContent = "error: " + e.message; addBubble("bot", "Lỗi: " + e.message); }
+    });
+  } catch (err) {
+    addBubble("bot", "Lỗi kết nối: " + err);
+  }
+  el("runBtn").disabled = false;
+}
+
+async function chat() {
+  var input = el("chatInput");
+  var q = input.value.trim();
+  if (!q || !threadId) { if (!threadId) addBubble("bot", "Chưa điều tra case nào."); input.value = ""; return; }
+  input.value = "";
+  addBubble("user", q);
+  try {
+    var res = await fetch("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ threadId: threadId, runId: "c-" + Date.now(),
+                             messages: [{ id: "u1", role: "user", content: q }],
+                             state: {}, tools: [], context: [], forwardedProps: {} }),
+    });
+    var buf = "";
+    await consumeSSE(res, function (e) {
+      var t = typeOf(e);
+      if (t === "TEXT_MESSAGE_CONTENT") buf += e.delta;
+      else if (t === "RUN_ERROR") addBubble("bot", "Lỗi: " + e.message);
+    });
+    if (buf) addBubble("bot", buf);
+  } catch (err) { addBubble("bot", "Lỗi kết nối: " + err); }
+}
+
+el("runBtn").addEventListener("click", run);
+el("sendBtn").addEventListener("click", chat);
+el("chatInput").addEventListener("keydown", function (e) { if (e.key === "Enter") chat(); });
+el("caseId").addEventListener("keydown", function (e) { if (e.key === "Enter") run(); });
+
+// ?case=L3A_MOCK_001: tự điền và chạy ngay khi mở trang (tiện demo/chụp màn hình)
+var qs = new URLSearchParams(location.search).get("case");
+if (qs) { el("caseId").value = qs; run(); }
+</script>
+</body>
+</html>
